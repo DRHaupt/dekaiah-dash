@@ -113,6 +113,17 @@ export function showLocationHelp() {
   showDialog('Allow location', steps);
 }
 
+// True only if this phone already allowed location, so using it won't pop up a question.
+// iPhone Home Screen apps quietly refuse location requests that don't come from a tap, and then
+// treat location as blocked until the app is reopened, so anything else must wait for a tap.
+export async function locationAllowed() {
+  try {
+    return (await navigator.permissions.query({ name: 'geolocation' })).state === 'granted';
+  } catch {
+    return false;
+  }
+}
+
 // Gets the phone's current location once. Resolves to {lat, lng} or rejects with a friendly message.
 // When location is blocked it also shows how to allow it, unless explain is false (quiet checks on start-up).
 export function currentLocation({ explain = true } = {}) {

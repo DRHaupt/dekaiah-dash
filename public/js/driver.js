@@ -4,7 +4,7 @@ import {
   $, esc, icons, sheet, page, pageHead, onActions, busy, toast, formatWhen, closePage,
   routeHtml, avatarHtml, telLink, historyList, resizePhoto, STATUS_LABEL,
 } from './ui.js';
-import { setMarker, clearMarkers, fit, directionsLinks, setRoute, showLocationHelp } from './map.js';
+import { setMarker, clearMarkers, fit, directionsLinks, setRoute, showLocationHelp, locationAllowed } from './map.js';
 import { pushBanner, pushStatus } from './push.js';
 import { openChat, chatMessage, chatOpenFor } from './chat.js';
 
@@ -41,6 +41,7 @@ export async function start(c) {
   unlockSound();
   await loadAll();
   rides.filter((r) => r.status === 'requested').forEach((r) => seen.add(r.id));
+  locationOk = await locationAllowed();
   render();
   updateTracking();
   setInterval(() => { if (!chatOpenFor() && !$('#alert').offsetParent && !document.activeElement.closest('#sheet')) render(); }, 60000); // keeps "up next" times fresh
@@ -110,30 +111,43 @@ let lastSent = 0;
 let wakeLock = null;
 let locationHelpShown = false;
 
+// Only ask for location from a tap, unless the phone already allowed it (see locationAllowed in map.js).
+let locationOk = false;
+
+function startWatch() {
+  if (watchId != null || !navigator.geolocation) return;
+  watchId = navigator.geolocation.watchPosition(
+    (pos) => {
+      const first = !here;
+      here = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+      setMarker('car', here);
+      if (first) { fitView(); render(); }
+      if (Date.now() - lastSent > 4000) {
+        lastSent = Date.now();
+        sendLive({ type: 'location', ...here });
+      }
+    },
+    (err) => {
+      if (err.code !== 1) return;
+      // Location is blocked: explain once how to allow it.
+      toast('Location is blocked, so friends can’t see where you are.', 6000);
+      if (!locationHelpShown) { locationHelpShown = true; showLocationHelp(); }
+    },
+    { enableHighAccuracy: true, maximumAge: 5000 }
+  );
+}
+
+// Call first thing in a tap handler, before anything that waits, so the phone shows its question.
+function trackFromTap() {
+  locationOk = true;
+  startWatch();
+}
+
 // Shares location while online or during a ride. Browsers only allow this while the app is open.
 function updateTracking() {
   const want = info.online || !!activeRide() || upNext().length > 0;
-  if (want && watchId == null && navigator.geolocation) {
-    watchId = navigator.geolocation.watchPosition(
-      (pos) => {
-        const first = !here;
-        here = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-        setMarker('car', here);
-        if (first) fitView();
-        if (Date.now() - lastSent > 4000) {
-          lastSent = Date.now();
-          sendLive({ type: 'location', ...here });
-        }
-      },
-      (err) => {
-        if (err.code !== 1) return;
-        // Location is blocked: explain once how to allow it.
-        toast('Location is blocked, so friends can’t see where you are.', 6000);
-        if (!locationHelpShown) { locationHelpShown = true; showLocationHelp(); }
-      },
-      { enableHighAccuracy: true, maximumAge: 5000 }
-    );
-  } else if (!want && watchId != null) {
+  if (want && locationOk) startWatch();
+  else if (!want && watchId != null) {
     navigator.geolocation.clearWatch(watchId);
     watchId = null;
   }
@@ -233,7 +247,7 @@ function showNextAlert() {
     </div>`;
   el.classList.remove('hidden');
   onActions(el, {
-    accept: (d, btn) => busy(btn, async () => { await setStatus(ride, 'accepted'); closeAlert(); }),
+    accept: (d, btn) => { trackFromTap(); busy(btn, async () => { await setStatus(ride, 'accepted'); closeAlert(); }); },
     decline: (d, btn) => busy(btn, async () => { await setStatus(ride, 'declined'); closeAlert(); }),
     later: () => closeAlert(),
   });
@@ -292,7 +306,9 @@ function actionsFor(el, extra = {}) {
     if (ride) rideActions(ride)[name](d, btn, e);
   };
   onActions(el, {
-    step: forRide('step'), accept: forRide('accept'), decline: forRide('decline'),
+    step: (d, btn, e) => { if (d.status === 'on_the_way') trackFromTap(); forRide('step')(d, btn, e); },
+    accept: (d, btn, e) => { trackFromTap(); forRide('accept')(d, btn, e); },
+    decline: forRide('decline'),
     chat: forRide('chat'), cancel: forRide('cancel'),
     ...extra,
   });
@@ -345,11 +361,15 @@ function render() {
 
     ${later ? `<button class="btn light" data-action="scheduled">${icons.calendar}Scheduled rides (${later})</button>` : ''}
     ${!ride && !reqs.length && !next.length && info.online ? '<p class="muted center small">No requests right now.</p>' : ''}
+    ${(info.online || ride || next.length) && !here ? `<button class="btn light" data-action="share-location">${icons.locationArrow}Share my location</button>
+      <p class="small muted center">Friends see where you are while you drive to them.</p>` : ''}
     ${pushBanner('Get notified about new requests even when the app is closed.')}
   </div>`);
 
   actionsFor(el, {
-    online: (d, btn) => busy(btn, () => setOnline(true)),
+    online: (d, btn) => { trackFromTap(); busy(btn, () => setOnline(true)); },
+    // Already asked and still no location means it's blocked: show how to allow it.
+    'share-location': () => (watchId != null && !here ? showLocationHelp() : trackFromTap()),
     offline: (d, btn) => busy(btn, () => setOnline(false)),
     scheduled: () => scheduledPage(),
     'enable-push': (d, btn) => busy(btn, async () => { await ctx.enablePush(); render(); }),
@@ -425,11 +445,17 @@ function scheduledPage() {
     </li>`).join('')}</ul>` : '<p class="muted">No scheduled rides.</p>'}
   </div>`);
   actionsFor(el, {
-    step: (d, btn) => busy(btn, async () => {
-      await setStatus(rides.find((r) => r.id === Number(d.id)), d.status);
-      closePage();
-    }),
-    accept: (d, btn) => busy(btn, async () => { await setStatus(rides.find((r) => r.id === Number(d.id)), 'accepted'); scheduledPage(); }),
+    step: (d, btn) => {
+      trackFromTap();
+      busy(btn, async () => {
+        await setStatus(rides.find((r) => r.id === Number(d.id)), d.status);
+        closePage();
+      });
+    },
+    accept: (d, btn) => {
+      trackFromTap();
+      busy(btn, async () => { await setStatus(rides.find((r) => r.id === Number(d.id)), 'accepted'); scheduledPage(); });
+    },
     decline: (d, btn) => {
       const ride = rides.find((r) => r.id === Number(d.id));
       if (ride && confirm(`Decline ${ride.rider_name}'s ride?`)) busy(btn, async () => { await setStatus(ride, 'declined'); scheduledPage(); });

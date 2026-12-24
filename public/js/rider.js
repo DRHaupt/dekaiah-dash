@@ -4,7 +4,7 @@ import {
   $, esc, icons, sheet, page, closePage, pageHead, onActions, busy, toast, formatWhen, minutes,
   statusBar, routeHtml, avatarHtml, telLink, historyList, STATUS_LABEL,
 } from './ui.js';
-import { setMarker, clearMarkers, fit, currentLocation, setRoute, fetchRoute } from './map.js';
+import { setMarker, clearMarkers, fit, currentLocation, locationAllowed, setRoute, fetchRoute } from './map.js';
 import { pushBanner, pushStatus } from './push.js';
 import { openChat, chatMessage, chatOpenFor } from './chat.js';
 
@@ -36,7 +36,7 @@ export async function start(c) {
   $('#locate-btn').onclick = locateMe;
   await loadAll();
   render();
-  locateMe(true);
+  locateIfAllowed();
 }
 
 async function loadAll() {
@@ -92,6 +92,11 @@ export function onLive(msg) {
   }
 }
 
+// Shows the phone's location without asking, but only if location is already allowed.
+async function locateIfAllowed() {
+  if (await locationAllowed()) locateMe(true);
+}
+
 async function locateMe(quiet) {
   try {
     here = await currentLocation({ explain: quiet !== true });
@@ -99,6 +104,7 @@ async function locateMe(quiet) {
       setMarker('pickup', null);
       setMarker('me', here);
       fit([here]);
+      if ($('[data-action=locate]')) render(); // hide the "Show my location" button
     }
   } catch (err) {
     if (quiet !== true) toast(err.message);
@@ -125,6 +131,7 @@ function renderHome() {
       ? `${esc(D())} is online`
       : `${esc(D())} is offline${driverInfo.away_note ? ` · <b>${esc(driverInfo.away_note)}</b>` : ''}. You can still schedule a ride.`}</div>
     <button class="where-to" data-action="where-to">${icons.search}Where to?</button>
+    ${here ? '' : `<button class="chip" data-action="locate">${icons.locationArrow}Show my location</button>`}
     ${saved.length ? `<div class="chips">${saved.map((p) => `<button class="chip" data-action="quick" data-label="${esc(p.label)}">${PLACE_ICONS[p.label] || icons.pin}${esc(p.label)}</button>`).join('')}</div>` : ''}
     ${list.length ? `<div><div class="section-title">Scheduled</div><ul class="list">${list.map((r) => `<li>
       <button class="item" data-action="open-scheduled" data-id="${r.id}">
@@ -139,6 +146,7 @@ function renderHome() {
   </div>`);
   onActions(el, {
     'where-to': () => startTrip(),
+    locate: () => locateMe(),
     quick: (d) => startTrip(saved.find((p) => p.label === d.label)),
     'open-scheduled': (d) => openScheduled(rides.find((r) => r.id === Number(d.id))),
     'enable-push': (d, btn) => busy(btn, async () => { await ctx.enablePush(); render(); }),
@@ -155,6 +163,7 @@ async function startTrip(dropoff) {
   draft = { pickup: null, dropoff, passengers: 1, note: '', later: !driverInfo.online, at: '' };
   renderConfirm();
   try {
+    if (!(await locationAllowed())) throw new Error('not allowed yet');
     here = await currentLocation({ explain: false });
     const spot = await api('GET', `/reverse?lat=${here.lat}&lng=${here.lng}`);
     if (draft && !draft.pickup) { draft.pickup = spot; renderConfirm(); }
@@ -187,7 +196,7 @@ function renderConfirm() {
     <div class="route">
       <div><button class="item" data-action="change-pickup" style="all:unset;cursor:pointer;display:block">
         <div class="small muted">Pickup · <u>Change</u></div>
-        <div>${t.pickup ? esc(t.pickup.address) : `<span class="muted">${t.noLocation ? "Couldn't get your location. Tap here to type your pickup address." : 'Finding your location…'}</span>`}</div></button></div>
+        <div>${t.pickup ? esc(t.pickup.address) : `<span class="muted">${t.noLocation ? 'Tap here to use your current location or type an address.' : 'Finding your location…'}</span>`}</div></button></div>
       <div class="drop"><button class="item" data-action="change-dropoff" style="all:unset;cursor:pointer;display:block">
         <div class="small muted">Drop-off · <u>Change</u></div>
         <div>${esc(t.dropoff.address)}</div></button></div>
@@ -213,7 +222,7 @@ function renderConfirm() {
   if (at) at.addEventListener('input', (e) => { t.at = e.target.value; });
 
   onActions(el, {
-    'cancel-draft': () => { draft = null; render(); locateMe(true); },
+    'cancel-draft': () => { draft = null; render(); locateIfAllowed(); },
     'change-pickup': async () => {
       const p = await pickAddress({ title: 'Pickup', current: true });
       if (p && draft) { draft.pickup = p; renderConfirm(); }
@@ -240,7 +249,7 @@ function renderConfirm() {
       places = await api('GET', '/places');
       if (ride.scheduled_for) toast(`Booked for ${formatWhen(ride.scheduled_for)}. You'll get a notification when ${D()} accepts.`, 5000);
       render();
-      if (ride.scheduled_for) locateMe(true);
+      if (ride.scheduled_for) locateIfAllowed();
     }),
   });
 }
@@ -368,7 +377,7 @@ function rideActions(ride) {
         closePage();
         toast('Ride cancelled.');
         render();
-        locateMe(true);
+        locateIfAllowed();
       });
     },
   };
@@ -420,7 +429,7 @@ function renderFinished() {
     <p class="muted">${text}</p>
     <button class="btn" data-action="ok">OK</button>
   </div>`);
-  onActions(el, { ok: () => { finished = null; render(); locateMe(true); } });
+  onActions(el, { ok: () => { finished = null; render(); locateIfAllowed(); } });
 }
 
 // A scheduled ride that hasn't started yet.
