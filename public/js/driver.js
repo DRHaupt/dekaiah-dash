@@ -4,7 +4,7 @@ import {
   $, esc, icons, sheet, page, pageHead, onActions, busy, toast, formatWhen, closePage,
   routeHtml, avatarHtml, telLink, historyList, resizePhoto, STATUS_LABEL,
 } from './ui.js';
-import { setMarker, clearMarkers, fit, directionsLinks, setRoute } from './map.js';
+import { setMarker, clearMarkers, fit, directionsLinks, setRoute, showLocationHelp } from './map.js';
 import { pushBanner, pushStatus } from './push.js';
 import { openChat, chatMessage, chatOpenFor } from './chat.js';
 
@@ -108,6 +108,7 @@ export function onLive(msg) {
 let watchId = null;
 let lastSent = 0;
 let wakeLock = null;
+let locationHelpShown = false;
 
 // Shares location while online or during a ride. Browsers only allow this while the app is open.
 function updateTracking() {
@@ -124,7 +125,12 @@ function updateTracking() {
           sendLive({ type: 'location', ...here });
         }
       },
-      (err) => { if (err.code === 1) toast('Location is off. Friends won’t see where you are. Turn it on in your phone settings.', 6000); },
+      (err) => {
+        if (err.code !== 1) return;
+        // Location is blocked: explain once how to allow it.
+        toast('Location is blocked, so friends can’t see where you are.', 6000);
+        if (!locationHelpShown) { locationHelpShown = true; showLocationHelp(); }
+      },
       { enableHighAccuracy: true, maximumAge: 5000 }
     );
   } else if (!want && watchId != null) {

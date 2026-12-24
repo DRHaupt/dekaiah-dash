@@ -94,7 +94,7 @@ export function onLive(msg) {
 
 async function locateMe(quiet) {
   try {
-    here = await currentLocation();
+    here = await currentLocation({ explain: quiet !== true });
     if (!activeRide() && !draft) {
       setMarker('pickup', null);
       setMarker('me', here);
@@ -155,11 +155,11 @@ async function startTrip(dropoff) {
   draft = { pickup: null, dropoff, passengers: 1, note: '', later: !driverInfo.online, at: '' };
   renderConfirm();
   try {
-    here = await currentLocation();
+    here = await currentLocation({ explain: false });
     const spot = await api('GET', `/reverse?lat=${here.lat}&lng=${here.lng}`);
     if (draft && !draft.pickup) { draft.pickup = spot; renderConfirm(); }
   } catch {
-    if (draft && !draft.pickup) renderConfirm();
+    if (draft && !draft.pickup) { draft.noLocation = true; renderConfirm(); }
   }
 }
 
@@ -187,7 +187,7 @@ function renderConfirm() {
     <div class="route">
       <div><button class="item" data-action="change-pickup" style="all:unset;cursor:pointer;display:block">
         <div class="small muted">Pickup · <u>Change</u></div>
-        <div>${t.pickup ? esc(t.pickup.address) : '<span class="muted">Finding your location…</span>'}</div></button></div>
+        <div>${t.pickup ? esc(t.pickup.address) : `<span class="muted">${t.noLocation ? "Couldn't get your location. Tap here to type your pickup address." : 'Finding your location…'}</span>`}</div></button></div>
       <div class="drop"><button class="item" data-action="change-dropoff" style="all:unset;cursor:pointer;display:block">
         <div class="small muted">Drop-off · <u>Change</u></div>
         <div>${esc(t.dropoff.address)}</div></button></div>

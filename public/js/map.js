@@ -1,5 +1,5 @@
 // The big map behind everything. Uses free OpenStreetMap tiles through Leaflet.
-import { icons } from './ui.js';
+import { icons, esc, showDialog } from './ui.js';
 
 let map;
 const markers = {}; // pickup, dropoff, car, me
@@ -82,15 +82,51 @@ export function fit(points) {
   }
 }
 
+const isIphone = () => /iphone|ipad|ipod/i.test(navigator.userAgent)
+  || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isAndroid = () => /android/i.test(navigator.userAgent);
+const isInstalled = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
+// Explains how to allow location. A Home Screen app has no entry of its own in the phone's Settings:
+// it uses Safari's location setting on iPhone and Chrome's on Android, so say exactly where to look.
+export function showLocationHelp() {
+  let steps;
+  if (isIphone()) {
+    steps = `<ol>
+      <li>Open <b>Settings → Privacy &amp; Security → Location Services</b>. Make sure it's on, then scroll down to <b>Safari Websites</b> and pick <b>While Using the App</b>.</li>
+      <li>Go back to Settings and open <b>Apps → Safari → Location</b> (on older iPhones, <b>Settings → Safari → Location</b>) and pick <b>Ask</b> or <b>Allow</b>.</li>
+      ${isInstalled()
+        ? '<li>If you tapped <b>Don\'t Allow</b> before, your iPhone remembers that for the Home Screen app. Remove Dekaiah Dash from your Home Screen, open the site in Safari, add it to the Home Screen again, then tap <b>Allow</b> when asked.</li>'
+        : '<li>In Safari, tap <b>aA</b> next to the web address, then <b>Website Settings → Location → Allow</b>.</li>'}
+    </ol>
+    <p class="small muted">There's no Dekaiah Dash entry in Settings. Home Screen apps use Safari's location setting.</p>`;
+  } else if (isAndroid()) {
+    steps = `<ol>
+      <li>Swipe down from the top of the screen and make sure <b>Location</b> is on.</li>
+      <li>Open <b>Settings → Apps → Chrome → Permissions → Location</b> and pick <b>Allow only while using the app</b>.</li>
+      <li>Open Chrome, tap <b>⋮ → Settings → Site settings → Location</b>. If ${esc(location.hostname)} is under <b>Blocked</b>, tap it and choose <b>Allow</b>.</li>
+    </ol>
+    <p class="small muted">There's no separate Dekaiah Dash entry. Home Screen apps use Chrome's location setting.</p>`;
+  } else {
+    steps = `<p>Click the icon to the left of the web address, set <b>Location</b> to <b>Allow</b>, then reload the page.</p>`;
+  }
+  showDialog('Allow location', steps);
+}
+
 // Gets the phone's current location once. Resolves to {lat, lng} or rejects with a friendly message.
-export function currentLocation() {
+// When location is blocked it also shows how to allow it, unless explain is false (quiet checks on start-up).
+export function currentLocation({ explain = true } = {}) {
   return new Promise((resolve, reject) => {
     if (!navigator.geolocation) return reject(new Error("This phone can't share its location."));
     navigator.geolocation.getCurrentPosition(
       (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-      (err) => reject(new Error(err.code === 1
-        ? 'Location is turned off for this app. Turn it on in your phone settings.'
-        : "Couldn't find your location. Try again.")),
+      (err) => {
+        if (err.code === 1) {
+          if (explain) showLocationHelp();
+          return reject(new Error('Location is blocked for Dekaiah Dash.'));
+        }
+        reject(new Error("Couldn't find your location. Make sure Location is on, then try again."));
+      },
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 }
     );
   });

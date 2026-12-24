@@ -44,6 +44,20 @@ export function toast(message, ms = 3500) {
   toastTimer = setTimeout(() => el.classList.add('hidden'), ms);
 }
 
+// A pop-up with a title, some instructions and an OK button.
+export function showDialog(title, html) {
+  let el = document.getElementById('dialog');
+  if (!el) {
+    el = document.createElement('dialog');
+    el.id = 'dialog';
+    el.className = 'dialog';
+    document.body.appendChild(el);
+    el.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) el.close(); });
+  }
+  el.innerHTML = `<h2>${esc(title)}</h2><div class="dialog-body">${html}</div><button class="btn" data-close>OK</button>`;
+  if (!el.open) el.showModal();
+}
+
 // Bottom sheet over the map.
 export function sheet(html) {
   const el = $('#sheet');
